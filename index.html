@@ -866,7 +866,7 @@ const BLOCKS=[
   {id:"vrev",i:"🔁",t:"Повтор голосом",m:15,s:"вспомнить фразы прошлых дней"},
   {id:"vnew",i:"🆕",t:"Новые фразы",m:20,s:"10 фраз на слух, без чтения"},
   {id:"talk",i:"🗣",t:"Разговор с учителем",m:30,s:"волна 〰️ → «начинаем»",credit:1},
-  {id:"listen",i:"📻",t:"Слушание",m:20,s:"радио или e-Laipa в наушниках",credit:1},
+  {id:"listen",i:"📻",t:"Слушание",m:20,s:"фразы + радио LR1 — играет само"},
   {id:"shadow",i:"🗨",t:"Говорю сам",m:15,s:"повторять за диктором вслух"},
   {id:"street",i:"👋",t:"Живая фраза",m:10,s:"сказать одну фразу человеку",credit:1},
   {id:"scene",i:"🎭",t:"Мини-сценка",m:10,s:"с учителем: магазин, сосед, автобус",credit:1}];
@@ -878,7 +878,7 @@ function nextLevel(){for(let i=0;i<LEVELS.length;i++){if(!levelDone(i)&&(i===0||
 // «Начать» запускает само задание; галочка ставится, когда задание пройдено
 function startBlock(id){
   ({vrev:()=>voiceLesson("rev"),vnew:()=>voiceLesson("new"),shadow:()=>voiceLesson("shadow"),street:()=>voiceLesson("street"),
-    talk:()=>showTalk("talk"),scene:()=>showTalk("scene"),sunday:()=>showTalk("sunday"),listen:showListen})[id]();
+    talk:()=>showTalk("talk"),scene:()=>showTalk("scene"),sunday:()=>showTalk("sunday"),listen:()=>voiceLesson("listen")})[id]();
 }
 function renderToday(){
   const st=dayState(),list=$("todayList");list.textContent="";
@@ -970,13 +970,35 @@ async function runStreet(){
   for(let k=0;k<4;k++){vShow(k,4);V.skip=false;const d=await lvPlay(p,k?1:.8);await repeatPause(d)}
   await ruSay("Скажите её сегодня живому человеку: в магазине, в кафе или соседу. Когда скажете, поставьте галочку.");
   return 0}
+// Слушание 20 мин, всё само: латышские фразы (лат → рус → лат), потом прямой эфир Latvijas Radio 1
+const LR1="https://muste.latvijasradio.lv/shoutcast/mp4:lr1a.stream/playlist.m3u8",LISTEN_MS=20*60000;
+async function phraseListen(untilMs){
+  const pool=PH.slice(0,Math.min(PH.length,Math.max((S.ph||0)+15,30)));
+  let i=Math.floor(Math.random()*pool.length);
+  while(V.active()<untilMs){const p=pool[i++%pool.length];V.skip=false;vShow(V.active(),LISTEN_MS);$("vRu").textContent="";
+    await lvPlay(p);await vWait(700);await ruSay(p.ru);await vWait(400);await lvPlay(p);await vWait(1500)}}
+async function runRadio(untilMs){
+  const x=document.createElement("audio");
+  if(!x.canPlayType("application/vnd.apple.mpegurl")||!navigator.onLine)return false;
+  await ruSay("Теперь живое латышское радио. Не переводите. Просто слушайте ритм и знакомые слова.");
+  $("vIcon").textContent="📻";$("vLv").textContent="Latvijas Radio 1";$("vPr").textContent="прямой эфир";
+  let failed=false;x.onerror=()=>{failed=true};x.src=LR1;V.audio=x;
+  try{await x.play()}catch(e){failed=true}
+  while(!failed&&!V.stop&&!V.skip&&V.active()<untilMs){vShow(V.active(),LISTEN_MS);await new Promise(r=>setTimeout(r,300))}
+  x.pause();x.removeAttribute("src");x.load();vCheck();
+  if(failed)return false;V.skip=false;return true}
+async function runListen(){
+  await ruSay("Слушание. Отвечать ничего не нужно. Просто слушайте латышскую речь.");
+  await phraseListen(8*60000);
+  if(!await runRadio(LISTEN_MS)){$("vIcon").textContent="🎧";await ruSay("Радио сейчас недоступно. Продолжаем слушать фразы.");await phraseListen(LISTEN_MS)}}
 async function voiceLesson(kind){
   if(!PH.length){toast("Фразы загружаются — нужен интернет один раз");return}
   V.stop=false;V.paused=false;V.skip=false;show("voice");$("vPause").textContent="⏸ Пауза";
-  $("vIcon").textContent={new:"🆕",rev:"🔁",shadow:"🗨",street:"👋",mini:"⏱"}[kind]||"🎧";$("vRu").textContent="";$("vLv").textContent="";$("vPr").textContent="";
+  $("vIcon").textContent={new:"🆕",rev:"🔁",shadow:"🗨",street:"👋",mini:"⏱",listen:"🎧"}[kind]||"🎧";$("vMiss").hidden=kind==="listen";$("vRu").textContent="";$("vLv").textContent="";$("vPr").textContent="";
   try{V.lock=await navigator.wakeLock.request("screen")}catch(e){}
   const t0=Date.now();let paused=0,pStart=0;V.onPause=on=>{if(on)pStart=Date.now();else paused+=Date.now()-pStart};
-  const clock=setInterval(()=>{const s=Math.floor((Date.now()-t0-paused-(V.paused?Date.now()-pStart:0))/1000);$("vTime").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0")},500);
+  V.active=()=>Date.now()-t0-paused-(V.paused?Date.now()-pStart:0);
+  const clock=setInterval(()=>{const s=Math.floor(V.active()/1000);$("vTime").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0")},500);
   let finished=false;
   try{
     if(kind==="new")await runNew(10);
@@ -984,6 +1006,7 @@ async function voiceLesson(kind){
     else if(kind==="shadow")await runShadow();
     else if(kind==="street")await runStreet();
     else if(kind==="mini"){await runReview(6,false);await runNew(5)}
+    else if(kind==="listen")await runListen();
     else{ // полный урок на слух: повтор + новые + говорю сам
       await runReview(12,false);markDone("vrev");await runNew(10);markDone("vnew");await runShadow();markDone("shadow")}
     finished=true;vShow(1,1);
@@ -992,7 +1015,7 @@ async function voiceLesson(kind){
   clearInterval(clock);try{V.lock&&V.lock.release()}catch(e){}V.lock=null;
   try{speechSynthesis.cancel()}catch(e){}if(V.audio)V.audio.pause();
   const min=Math.round((Date.now()-t0-paused)/60000);addMin(min);
-  if(finished){({new:()=>markDone("vnew"),rev:()=>markDone("vrev"),shadow:()=>markDone("shadow"),mini:()=>{markDone("vrev")}})[kind]?.();
+  if(finished){({new:()=>markDone("vnew"),rev:()=>markDone("vrev"),shadow:()=>markDone("shadow"),mini:()=>{markDone("vrev")},listen:()=>markDone("listen")})[kind]?.();
     if(S.last!==today){S.streak=S.last===yesterday?S.streak+1:1;S.last=today}save();sfx.win();burst(60)}
   V.stop=true;show("home");renderHome();
   if(min>0)toast("+"+min+" мин занятий");
@@ -1099,16 +1122,6 @@ function showTalk(kind){
     const hear=el("button","🔊 Прочитать вслух эту инструкцию","big b-dark");hear.type="button";
     hear.onclick=()=>{V.stop=false;ruSay("Наденьте наушники. Нажмите кнопку «Открыть учителя». Потом нажмите волну справа внизу и скажите: "+say.replace(/[«»]/g,"")).finally(()=>{V.stop=true})};
     b.appendChild(hear);
-  });
-}
-// Слушание: живая речь (радио, e-Laipa) + угадать слово на слух
-function showListen(){
-  showInfo("📻 Слушание · 20 мин",b=>{
-    b.append(el("p","Просто слушайте в наушниках, не переводя каждое слово. Мозг привыкает к звукам и ритму языка."));
-    [["📻 Latvijas Radio 1 — прямой эфир","https://latvijasradio.lsm.lv/lv/tiesraide/lr1/"],
-     ["🎓 e-Laipa A1 — уроки с аудио","https://www.elaipa.lv/Home/A1"]].forEach(([t,u])=>{
-      const a=el("a",t,"big b-amber");a.href=u;a.target="_blank";a.rel="noopener";a.onclick=()=>markDone("listen");b.appendChild(a)});
-    const g=el("button","🎧 Угадай слово на слух (с экраном)","big b-dark");g.type="button";g.onclick=()=>{startListen();G.from="listen"};b.appendChild(g);
   });
 }
 
