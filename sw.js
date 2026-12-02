@@ -1,13 +1,19 @@
 ﻿// Хранит приложение на телефоне: без интернета берёт из памяти,
 // с интернетом сначала проверяет новую версию.
-const CACHE = "dzintars-v7";
+const CACHE = "dzintars-v8";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon-180.png", "icon-512.png",
-  "content/part1.json", "content/part2.json", "content/grammar.json", "audio/index.json"];
+  "content/part1.json", "content/part2.json", "content/grammar.json", "content/phrases.json", "audio/index.json"];
 // озвучка алфавита: 33 буквы + 33 слова-примера
 for (let i = 0; i < 33; i++) FILES.push("audio/ABCA_" + i + ".wav", "audio/ABCW_" + i + ".wav");
 
+// озвучка фраз для урока на слух (audio/F{тема}_{фраза}.wav) — чтобы урок шёл без интернета
+const phraseAudio = () => fetch("content/phrases.json").then(r => r.json())
+  .then(d => d.themes.flatMap((t, ti) => t.f.map((_, fi) => "audio/F" + ti + "_" + fi + ".wav"))).catch(() => []);
+
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(FILES).then(phraseAudio).then(list => c.addAll(list).catch(() => {})))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", e => {
